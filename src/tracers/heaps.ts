@@ -616,7 +616,7 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
   const queue = new BinaryHeap<Task>((a, b) => a[1] - b[1]);
   const minHeap_ = new BinaryHeap<Task>((a, b) => a[2] - b[2] || a[0] - b[0]);
   const res: number[] = [];
-  let time = 1;
+  let time = 0;
 
   const fmt = ([i, e, p]: Task) => `T${i} e${e} p${p}`;
   const view = (o: { queueState?: CellState; heapState?: CellState; running?: number } = {}): Visual[] => [
@@ -626,17 +626,17 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
       indexed: false,
       states: tasks.map((_, i) => (i === o.running ? 'active' : res.includes(i) ? 'done' : undefined)),
     }),
-    heap('queue  (not enqueued yet — earliest enqueueTime on top)', queue.items.map(fmt), 'min', {
+    heap('tasksQueue  (not enqueued yet — earliest enqueueTime on top)', queue.items.map(fmt), 'min', {
       states: queue.items.map((_, x) => (x === 0 ? o.queueState : undefined)),
     }),
-    heap('minHeap  (available now — shortest, then lowest index, on top)', minHeap_.items.map(fmt), 'min', {
+    heap('tasksToProcess  (available now — shortest, then lowest index, on top)', minHeap_.items.map(fmt), 'min', {
       states: minHeap_.items.map((_, x) => (x === 0 ? o.heapState : undefined)),
     }),
     chips('res', res.map((i) => `T${i}`), { emptyHint: '[]' }),
   ];
 
   r.step({
-    at: 'PriorityQueue<int[]> queue = new PriorityQueue<>(',
+    at: 'PriorityQueue<int[]> tasksQueue = new PriorityQueue<>(',
     explain:
       'Two heaps split the tasks by whether they exist yet: one ordered by arrival time, one ordered by what the CPU actually prefers among the arrived tasks (shortest first, then lowest index).',
     visuals: view(),
@@ -644,7 +644,7 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
 
   for (let i = 0; i < tasks.length; i++) queue.offer([i, tasks[i][0], tasks[i][1]]);
   r.step({
-    at: 'queue.offer(new int[]{ i, task[0], task[1] });',
+    at: 'tasksQueue.offer(new int[]{ i, task[0], task[1] });',
     explain: 'Every task enters the arrival queue tagged with its original index — the index is both the answer and the tie-breaker.',
     visuals: view({ queueState: 'window' }),
   });
@@ -655,7 +655,7 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
       const jumped = next > time;
       time = Math.max(time, next);
       r.step({
-        at: ['if (minHeap.isEmpty()) {', 'time = Math.max(time, queue.peek()[1]);'],
+        at: ['if (tasksToProcess.isEmpty()) {', 'time = Math.max(time, tasksQueue.peek()[1]);'],
         explain: jumped
           ? `The CPU is idle and nothing has arrived yet — skip straight to t${time}, when the next task shows up.`
           : `Nothing is waiting, but the next task arrived at t${next}, before the CPU freed up — time stays at t${time}.`,
@@ -673,7 +673,7 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
     }
     if (moved.length > 0) {
       r.step({
-        at: ['while (!queue.isEmpty() && queue.peek()[1] <= time) {', 'minHeap.offer(queue.poll());'],
+        at: ['while (!tasksQueue.isEmpty() && tasksQueue.peek()[1] <= time) {', 'tasksToProcess.offer(tasksQueue.poll());'],
         explain: `By t${time}, ${moved.map((i) => `T${i}`).join(', ')} ${moved.length === 1 ? 'has' : 'have'} arrived, so ${moved.length === 1 ? 'it moves' : 'they move'} into the available heap.`,
         vars: { time, moved: moved.length },
         visuals: view({ heapState: 'window' }),
@@ -683,7 +683,7 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
     const task = minHeap_.poll();
     res.push(task[0]);
     r.step({
-      at: ['int[] task = minHeap.poll();', 'res[index] = task[0];', 'time += task[2];'],
+      at: ['int[] task = tasksToProcess.poll();', 'res[index] = task[0];', 'time += task[2];'],
       explain: `Of the available tasks, T${task[0]} has the shortest processing time${minHeap_.size > 0 ? ' (ties go to the lower index)' : ''}. It runs from t${time} to t${time + task[2]}, and nothing can interrupt it.`,
       vars: { index: res.length - 1, task: task[0], time: time + task[2] },
       visuals: view({ running: task[0] }),
@@ -698,6 +698,72 @@ function singleThreadedCPU(r: Recorder, tasks: number[][]) {
     visuals: view(),
     tone: 'success',
     result: `return ${list(res)}`,
+  });
+}
+
+/* ── Meeting Rooms II ─────────────────────────────────────────────────────── */
+
+function minMeetingRooms(r: Recorder, input: number[][]) {
+  const intervals = input.map((iv) => [...iv]).sort((a, b) => a[0] - b[0]);
+  const rooms = minHeap();
+  const status: (CellState | undefined)[] = intervals.map(() => undefined);
+
+  const fmt = (iv: number[]) => `[${iv[0]}, ${iv[1]}]`;
+  const maxEnd = Math.max(...intervals.map((iv) => iv[1]), 1);
+  const view = (o: { topState?: CellState } = {}): Visual[] => [
+    intervalsViz(
+      'meetings (sorted by start)',
+      intervals.map((iv, i) => ({ start: iv[0], end: iv[1], label: fmt(iv), state: status[i], row: i })),
+      { min: 0, max: maxEnd },
+    ),
+    heap('minHeap  (end time of each room in use — first to free up on top)', rooms.items.map(String), 'min', {
+      states: rooms.items.map((_, x) => (x === 0 ? o.topState : undefined)),
+    }),
+  ];
+
+  r.step({
+    at: ['intervals.sort((a, b) -> Integer.compare(a.start, b.start));', 'Queue<Integer> minHeap = new PriorityQueue<>();'],
+    explain: `Sort by start — ${input.map(fmt).join(', ')} → ${intervals.map(fmt).join(', ')} — so meetings are handed rooms in the order they begin. Each room is remembered only by when it frees up; the heap keeps the earliest one on top.`,
+    visuals: view(),
+  });
+
+  for (let i = 0; i < intervals.length; i++) {
+    const [start, end] = intervals[i];
+    status[i] = 'active';
+    if (rooms.size === 0 || start < rooms.peek()) {
+      const top = rooms.size === 0 ? undefined : rooms.peek();
+      rooms.offer(end);
+      r.step({
+        at: ['if (minHeap.isEmpty() || interval.start < minHeap.peek()) {', 'minHeap.offer(interval.end);@1'],
+        explain:
+          top === undefined
+            ? `${fmt(intervals[i])} is the first meeting, so it opens the first room, busy until ${end}.`
+            : `${fmt(intervals[i])} starts at ${start}, but even the earliest-free room is busy until ${top}. Every room is taken, so open a new one — ${rooms.size} now.`,
+        vars: { start, end, 'minHeap.size()': rooms.size },
+        visuals: view({ topState: undefined }),
+        tone: top === undefined ? 'neutral' : 'warn',
+      });
+    } else {
+      const freed = rooms.poll();
+      rooms.offer(end);
+      r.step({
+        at: ['minHeap.poll();', 'minHeap.offer(interval.end);@2'],
+        explain: `${fmt(intervals[i])} starts at ${start}, and the earliest-free room ended at ${freed} — reuse it. Swap its end time ${freed} for ${end}; the room count stays at ${rooms.size}.`,
+        vars: { start, end, freed, 'minHeap.size()': rooms.size },
+        visuals: view(),
+        tone: 'success',
+      });
+    }
+    status[i] = 'done';
+  }
+
+  r.step({
+    at: 'return minHeap.size();',
+    explain: `Rooms are only ever added when every existing one is busy, so the heap's size is the most meetings ever running at once.`,
+    vars: { 'minHeap.size()': rooms.size },
+    visuals: view(),
+    tone: 'success',
+    result: `return ${rooms.size}`,
   });
 }
 
@@ -1380,6 +1446,13 @@ export const heapTracers: Record<string, Tracer> = {
         run: (r) => singleThreadedCPU(r, [[7, 10], [7, 12], [7, 5], [7, 4], [7, 2]]),
       },
       { label: 'idle gap', input: 'tasks = [[1,1],[5,3],[5,2]]', run: (r) => singleThreadedCPU(r, [[1, 1], [5, 3], [5, 2]]) },
+    ],
+  },
+  'medium/heaps/MeetingRoomsII': {
+    examples: [
+      { label: 'one long meeting', input: 'intervals = [(0,30), (5,10), (15,20)]', run: (r) => minMeetingRooms(r, [[0, 30], [5, 10], [15, 20]]) },
+      { label: 'no overlap', input: 'intervals = [(7,10), (2,4)]', run: (r) => minMeetingRooms(r, [[7, 10], [2, 4]]) },
+      { label: 'back-to-back reuse', input: 'intervals = [(1,5), (2,6), (3,7), (5,8), (6,9)]', run: (r) => minMeetingRooms(r, [[1, 5], [2, 6], [3, 7], [5, 8], [6, 9]]) },
     ],
   },
   'medium/heaps/LongestHappyString': {

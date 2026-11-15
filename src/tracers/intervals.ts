@@ -31,15 +31,15 @@ function canAttendMeetings(r: Recorder, input: Iv[]) {
   });
 
   for (let i = 0; i < intervals.length - 1; i++) {
-    const i1 = intervals[i];
-    const i2 = intervals[i + 1];
-    const clash = i2[0] < i1[1];
+    const a = intervals[i];
+    const b = intervals[i + 1];
+    const clash = a[1] > b[0];
     r.step({
-      at: ['Interval i2 = intervals.get(i + 1);', 'if (i2.start < i1.end) return false;'],
+      at: 'if (intervals.get(i).end > intervals.get(i + 1).start) return false;',
       explain: clash
-        ? `Meeting ${fmt(i2)} starts at ${i2[0]}, before ${fmt(i1)} ends at ${i1[1]} — they overlap.`
-        : `${fmt(i2)} starts at ${i2[0]}, after ${fmt(i1)} ends at ${i1[1]} — no clash.`,
-      vars: { i, 'i1.end': i1[1], 'i2.start': i2[0] },
+        ? `${fmt(a)} ends at ${a[1]}, after ${fmt(b)} starts at ${b[0]} — they overlap.`
+        : `${fmt(a)} ends at ${a[1]}, no later than ${fmt(b)} starts at ${b[0]} — no clash.`,
+      vars: { i, 'get(i).end': a[1], 'get(i + 1).start': b[0] },
       visuals: [
         rows(intervals, (k) => (k === i ? (clash ? 'error' : 'active') : k === i + 1 ? (clash ? 'error' : 'compare') : undefined), 'intervals (sorted by start)'),
       ],
@@ -47,7 +47,7 @@ function canAttendMeetings(r: Recorder, input: Iv[]) {
     });
     if (clash) {
       r.step({
-        at: 'if (i2.start < i1.end) return false;',
+        at: 'if (intervals.get(i).end > intervals.get(i + 1).start) return false;',
         explain: 'One person cannot attend two overlapping meetings.',
         visuals: [rows(intervals, (k) => (k === i || k === i + 1 ? 'error' : 'muted'), 'intervals')],
         tone: 'error',
@@ -69,7 +69,7 @@ function canAttendMeetings(r: Recorder, input: Iv[]) {
 /* ── Insert Interval ──────────────────────────────────────────────────────── */
 
 function insertInterval(r: Recorder, intervals: Iv[], newIntervalInput: Iv) {
-  let newInterval: Iv | null = [...newIntervalInput] as Iv;
+  const newInterval: Iv = [...newIntervalInput] as Iv;
   const res: Iv[] = [];
 
   const view = (i: number, state: CellState): Visual[] => [
@@ -77,7 +77,7 @@ function insertInterval(r: Recorder, intervals: Iv[], newIntervalInput: Iv) {
       intervals,
       (k) => (k === i ? state : k < i ? 'muted' : undefined),
       'intervals (already sorted)',
-      newInterval ? [{ start: newInterval[0], end: newInterval[1], label: `new ${fmt(newInterval)}`, state: 'compare' }] : [],
+      [{ start: newInterval[0], end: newInterval[1], label: `new ${fmt(newInterval)}`, state: 'compare' }],
     ),
     rows(res, () => 'success', 'res'),
   ];
@@ -90,52 +90,50 @@ function insertInterval(r: Recorder, intervals: Iv[], newIntervalInput: Iv) {
 
   for (let i = 0; i < intervals.length; i++) {
     const interval = intervals[i];
-    if (newInterval === null || interval[1] < newInterval[0]) {
+    if (newInterval[0] > interval[1]) {
       res.push(interval);
       r.step({
-        at: ['if (newInterval == null || interval[1] < newInterval[0]) {', 'res.add(interval);@1'],
-        explain:
-          newInterval === null
-            ? `${fmt(interval)} comes after the merge window closed — copy it straight through.`
-            : `${fmt(interval)} ends at ${interval[1]}, before the new interval starts at ${newInterval[0]} — no overlap possible, keep it as is.`,
-        vars: { i, interval: fmt(interval) },
+        at: ['if (newInterval[0] > intervals[i][1]) {', 'res.add(intervals[i]);'],
+        explain: `${fmt(interval)} ends at ${interval[1]}, before the new interval starts at ${newInterval[0]} — no overlap possible, keep it as is.`,
+        vars: { i, interval: fmt(interval), newInterval: fmt(newInterval) },
         visuals: view(i, 'visited'),
       });
-    } else if (interval[0] > newInterval[1]) {
-      res.push(newInterval, interval);
+    } else if (newInterval[1] < interval[0]) {
+      res.push([...newInterval] as Iv);
+      for (let j = i; j < intervals.length; j++) res.push(intervals[j]);
       r.step({
-        at: ['} else if (interval[0] > newInterval[1]) {', 'res.add(newInterval);@1', 'newInterval = null;'],
-        explain: `${fmt(interval)} starts at ${interval[0]}, after the new interval ends at ${newInterval[1]}. The merge window is closed: place the new interval first, then this one.`,
+        at: ['} else if (newInterval[1] < intervals[i][0]) {', 'res.add(newInterval);@1', 'for (int j = i; j < intervals.length; j++) res.add(intervals[j]);'],
+        explain: `${fmt(interval)} starts at ${interval[0]}, after the new interval ends at ${newInterval[1]}. The merge window is closed: place the new interval, then copy this one and everything after it unchanged — the input is sorted, so none of them can overlap.`,
         vars: { i, inserted: fmt(newInterval) },
-        visuals: [rows(intervals, (k) => (k === i ? 'active' : k < i ? 'muted' : undefined), 'intervals'), rows(res, () => 'success', 'res')],
+        visuals: [rows(intervals, (k) => (k >= i ? 'active' : 'muted'), 'intervals'), rows(res, () => 'success', 'res')],
         tone: 'success',
       });
-      newInterval = null;
-    } else {
-      const merged: Iv = [Math.min(interval[0], newInterval[0]), Math.max(interval[1], newInterval[1])];
       r.step({
-        at: ['newInterval[0] = Math.min(interval[0], newInterval[0]);', 'newInterval[1] = Math.max(interval[1], newInterval[1]);'],
-        explain: `${fmt(interval)} overlaps the new interval — widen it to ${fmt(merged)} and keep going.`,
+        at: 'return res.toArray(new int[0][]);@1',
+        explain: 'Return early — there is nothing left to compare.',
+        visuals: [rows(res, () => 'success', 'res')],
+        tone: 'success',
+        result: `return [${res.map(fmt).join(', ')}]`,
+      });
+      return;
+    } else {
+      const merged: Iv = [Math.min(newInterval[0], interval[0]), Math.max(newInterval[1], interval[1])];
+      r.step({
+        at: ['newInterval[0] = Math.min(newInterval[0], intervals[i][0]);', 'newInterval[1] = Math.max(newInterval[1], intervals[i][1]);'],
+        explain: `${fmt(interval)} overlaps the new interval ${fmt(newInterval)} — widen it to ${fmt(merged)} and keep going.`,
         vars: { i, interval: fmt(interval), newInterval: fmt(merged) },
         visuals: view(i, 'compare'),
         tone: 'warn',
       });
-      newInterval = merged;
+      newInterval[0] = merged[0];
+      newInterval[1] = merged[1];
     }
   }
 
-  if (newInterval !== null) {
-    res.push(newInterval);
-    r.step({
-      at: 'if (newInterval != null) res.add(newInterval);',
-      explain: `The new interval never got placed inside the loop (it extends past every existing interval), so append it now.`,
-      visuals: [rows(res, () => 'success', 'res')],
-    });
-  }
-
+  res.push([...newInterval] as Iv);
   r.step({
-    at: 'return res.toArray(new int[res.size()][]);',
-    explain: 'The result stays sorted and non-overlapping.',
+    at: ['res.add(newInterval);@2', 'return res.toArray(new int[0][]);@2'],
+    explain: 'The loop ended without finding an interval that starts after the new one, so the (possibly widened) new interval goes last.',
     visuals: [rows(res, () => 'success', 'res')],
     tone: 'success',
     result: `return [${res.map(fmt).join(', ')}]`,
@@ -278,6 +276,7 @@ export const intervalTracers: Record<string, Tracer> = {
         input: 'intervals = [[1,2],[3,5],[6,7],[8,10],[12,16]], newInterval = [4,8]',
         run: (r) => insertInterval(r, [[1, 2], [3, 5], [6, 7], [8, 10], [12, 16]], [4, 8]),
       },
+      { label: 'goes last', input: 'intervals = [[1,2],[3,5]], newInterval = [4,8]', run: (r) => insertInterval(r, [[1, 2], [3, 5]], [4, 8]) },
     ],
   },
   'medium/intervals/MergeIntervals': {

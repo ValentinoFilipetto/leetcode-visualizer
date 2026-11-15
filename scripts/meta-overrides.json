@@ -587,6 +587,11 @@
     "slug": "single-threaded-cpu",
     "number": 1834
   },
+  "medium/heaps/MeetingRoomsII": {
+    "title": "Meeting Rooms II",
+    "slug": "meeting-rooms-ii",
+    "number": 253
+  },
   "medium/heaps/LongestHappyString": {
     "title": "Longest Happy String",
     "slug": "longest-happy-string",
