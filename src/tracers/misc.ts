@@ -1,5 +1,5 @@
 import type { Recorder } from '../trace/recorder';
-import type { CellState, Pointer, Tracer, Visual } from '../types';
+import type { CellState, Tracer, Visual } from '../types';
 import { arr, chars, frames, list, setOf } from './helpers';
 
 /* ── Happy Number ─────────────────────────────────────────────────────────── */
@@ -331,171 +331,137 @@ function sortColors(r: Recorder, input: number[]) {
   });
 }
 
-/* ── Sort an Array (median-of-three quicksort) ────────────────────────────── */
+/* ── Sort an Array (merge sort) ───────────────────────────────────────────── */
 
 function sortArray(r: Recorder, input: number[]) {
   const nums = input.slice();
-  const placed = new Set<number>();
   const calls: string[] = [];
 
-  const swap = (a: number, b: number) => {
-    [nums[a], nums[b]] = [nums[b], nums[a]];
-  };
-
-  type V = { left?: number; right?: number; ptrs?: Pointer[]; hot?: number[]; hotState?: CellState };
-  const view = (o: V = {}): Visual[] => [
-    arr(nums, {
-      title: 'nums',
-      window:
-        o.left !== undefined && o.right !== undefined && o.left <= o.right
-          ? { from: o.left, to: o.right, label: `[${o.left}..${o.right}]` }
-          : undefined,
-      states: nums.map((_, k) => {
-        if (o.hot?.includes(k)) return o.hotState ?? 'compare';
-        if (placed.has(k)) return 'done';
-        if (o.left !== undefined && o.right !== undefined && (k < o.left || k > o.right)) return 'muted';
-        return undefined;
-      }),
-      pointers: o.ptrs,
-    }),
-    frames('call stack', calls.slice().reverse()),
-  ];
-
-  function partition(left: number, right: number): number {
-    const mid = (left + right) >> 1;
-    swap(mid, left + 1);
-    r.step({
-      at: ['int mid = (left + right) >> 1;', 'swap(nums, mid, left + 1);'],
-      explain: `Move the middle element (index ${mid}) next to the left end. The pivot will be the median of nums[left], nums[left + 1] and nums[right], so already-sorted input still splits evenly instead of degrading to O(n²).`,
-      vars: { left, right, mid },
-      visuals: view({ left, right, hot: [mid, left + 1], hotState: 'active' }),
-    });
-
-    const order3 = (cond: string, sw: string, a: number, b: number) => {
-      if (nums[a] > nums[b]) {
-        const [x, y] = [nums[a], nums[b]];
-        swap(a, b);
-        r.step({
-          at: [cond, sw],
-          explain: `${x} > ${y}, so swap them. Three compare-and-swaps leave nums[left] ≤ nums[left + 1] ≤ nums[right].`,
-          vars: { left, right },
-          visuals: view({ left, right, hot: [a, b], hotState: 'compare' }),
-        });
-      }
-    };
-    order3('if (nums[left] > nums[right])', 'swap(nums, left, right);@1', left, right);
-    order3('if (nums[left + 1] > nums[right])', 'swap(nums, left + 1, right);', left + 1, right);
-    order3('if (nums[left] > nums[left + 1])', 'swap(nums, left, left + 1);', left, left + 1);
-
-    const pivot = nums[left + 1];
-    let i = left + 1;
-    let j = right;
-    r.step({
-      at: ['int pivot = nums[left + 1];', 'int i = left + 1;', 'int j = right;'],
-      explain: `pivot = ${pivot}, the median of the three. As a bonus, nums[left] ≤ pivot ≤ nums[right] act as sentinels: the scans below can never run off either end, so they need no bounds checks.`,
-      vars: { pivot, i, j },
-      visuals: view({
-        left,
-        right,
-        hot: [left + 1],
-        hotState: 'active',
-        ptrs: [
-          { name: 'i', index: i, tone: 1 },
-          { name: 'j', index: j, tone: 2 },
+  type V = { l?: number; m?: number; r?: number; i?: number; j?: number; temp?: number[]; done?: boolean };
+  const view = (o: V = {}): Visual[] => {
+    const inRange = (k: number) => o.l === undefined || o.r === undefined || (k >= o.l && k <= o.r);
+    const out: Visual[] = [
+      arr(nums, {
+        title: o.m !== undefined ? `arr  (left half [${o.l}..${o.m}], right half [${o.m + 1}..${o.r}])` : 'arr',
+        window: o.l !== undefined && o.r !== undefined ? { from: o.l, to: o.r, label: `[${o.l}..${o.r}]` } : undefined,
+        states: nums.map((_, k) => {
+          if (!inRange(k)) return 'muted';
+          if (o.done) return 'success';
+          if (o.i !== undefined && k === o.i) return 'active';
+          if (o.j !== undefined && k === o.j) return 'compare';
+          if (o.temp && o.m !== undefined && ((k <= o.m && o.i !== undefined && k < o.i) || (k > o.m && o.j !== undefined && k < o.j)))
+            return 'visited';
+          return undefined;
+        }),
+        pointers: [
+          ...(o.i !== undefined && o.m !== undefined && o.i <= o.m ? [{ name: 'i', index: o.i, tone: 1 as const }] : []),
+          ...(o.j !== undefined && o.r !== undefined && o.j <= o.r ? [{ name: 'j', index: o.j, tone: 2 as const }] : []),
         ],
       }),
-    });
+    ];
+    if (o.temp) out.push(arr(o.temp, { title: 'temp  (merged so far)', states: o.temp.map((_, k) => (k === o.temp!.length - 1 ? 'success' : 'done')) }));
+    out.push(frames('call stack', calls.slice().reverse()));
+    return out;
+  };
 
-    for (;;) {
-      while (nums[++i] < pivot);
-      while (nums[--j] > pivot);
-      const ptrs: Pointer[] = [
-        { name: 'i', index: i, tone: 1 },
-        { name: 'j', index: j, tone: 2 },
-      ];
-      if (i > j) {
+  function merge(l: number, m: number, rr: number) {
+    const temp: number[] = [];
+    let i = l;
+    let j = m + 1;
+
+    while (i <= m && j <= rr) {
+      if (nums[i] <= nums[j]) {
+        temp.push(nums[i]);
         r.step({
-          at: ['while (nums[++i] < pivot);', 'while (nums[--j] > pivot);', 'if (i > j) break;'],
-          explain: `i stopped at ${i} and j at ${j}: the pointers have crossed, so everything left of i is ≤ ${pivot} and everything right of j is ≥ ${pivot}. Partitioning is done.`,
-          vars: { pivot, i, j },
-          visuals: view({ left, right, ptrs }),
+          at: ['if (arr[i] <= arr[j]) {', 'temp.add(arr[i]);@1', 'i++;@1'],
+          explain:
+            nums[i] === nums[j]
+              ? `${nums[i]} = ${nums[j]}: take the left one first. Using <= rather than < keeps equal values in their original order, which makes the sort stable.`
+              : `${nums[i]} < ${nums[j]}: both halves are already sorted, so the smaller of the two fronts is the smallest value left overall.`,
+          vars: { l, m, r: rr, i, j },
+          visuals: view({ l, m, r: rr, i, j, temp }),
         });
-        break;
+        i++;
+      } else {
+        temp.push(nums[j]);
+        r.step({
+          at: ['} else {', 'temp.add(arr[j]);@1', 'j++;@1'],
+          explain: `${nums[j]} < ${nums[i]}: the right half's front is smaller, so it goes next.`,
+          vars: { l, m, r: rr, i, j },
+          visuals: view({ l, m, r: rr, i, j, temp }),
+        });
+        j++;
       }
-      const [a, b] = [nums[i], nums[j]];
-      swap(i, j);
-      r.step({
-        at: ['while (nums[++i] < pivot);', 'while (nums[--j] > pivot);', 'swap(nums, i, j);'],
-        explain: `i stops at ${a} (not < ${pivot}) and j stops at ${b} (not > ${pivot}), so each is on the wrong side: swap them. Stopping on values equal to the pivot keeps duplicates spread across both halves.`,
-        vars: { pivot, i, j },
-        visuals: view({ left, right, ptrs, hot: [i, j], hotState: 'compare' }),
-      });
     }
 
-    nums[left + 1] = nums[j];
-    nums[j] = pivot;
-    placed.add(j);
+    while (i <= m) {
+      temp.push(nums[i]);
+      r.step({
+        at: ['while (i <= m) {', 'temp.add(arr[i]);@2', 'i++;@2'],
+        explain: `The right half is used up. What is left of the left half is already sorted and larger than everything taken, so ${nums[i]} is copied straight over.`,
+        vars: { l, m, r: rr, i, j },
+        visuals: view({ l, m, r: rr, i, j, temp }),
+      });
+      i++;
+    }
+
+    while (j <= rr) {
+      temp.push(nums[j]);
+      r.step({
+        at: ['while (j <= r) {', 'temp.add(arr[j]);@2', 'j++;@2'],
+        explain: `The left half is used up, so the remaining right-half value ${nums[j]} is copied straight over.`,
+        vars: { l, m, r: rr, i, j },
+        visuals: view({ l, m, r: rr, i, j, temp }),
+      });
+      j++;
+    }
+
+    for (let k = l; k <= rr; k++) nums[k] = temp[k - l];
     r.step({
-      at: ['nums[left + 1] = nums[j];', 'nums[j] = pivot;', 'return j;'],
-      explain: `Drop the pivot into slot ${j}, where j stopped. Everything to its left is ≤ ${pivot} and everything to its right is ≥ ${pivot}, so ${pivot} is in its final place.`,
-      vars: { pivot, j },
-      visuals: view({ left, right, hot: [j], hotState: 'success' }),
+      at: ['for (i = l; i <= r; i++) {', 'arr[i] = temp.get(i - l);'],
+      explain: `Copy temp back over arr[${l}..${rr}]. This range is now one sorted run, ready to be merged by the caller.`,
+      vars: { l, r: rr },
+      visuals: view({ l, r: rr, temp, done: true }),
       tone: 'success',
     });
-    return j;
   }
 
-  function quickSort(left: number, right: number) {
-    calls.push(`quickSort(${left}, ${right})`);
-    if (right <= left + 1) {
-      if (right === left + 1 && nums[right] < nums[left]) {
-        const [a, b] = [nums[left], nums[right]];
-        swap(left, right);
-        placed.add(left).add(right);
-        r.step({
-          at: ['if (right <= left + 1) {', 'if (right == left + 1 && nums[right] < nums[left])', 'swap(nums, left, right);@2'],
-          explain: `Only two elements, ${a} and ${b}, in the wrong order: one swap sorts them, no partition needed.`,
-          vars: { left, right },
-          visuals: view({ left, right, hot: [left, right], hotState: 'success' }),
-          tone: 'success',
-        });
-      } else {
-        for (let k = left; k <= right; k++) placed.add(k);
-        r.step({
-          at: ['if (right <= left + 1) {', 'return;'],
-          explain:
-            right < left
-              ? `Empty range [${left}..${right}]: nothing to sort.`
-              : right === left
-                ? `A single element (${nums[left]}) is already sorted.`
-                : `Two elements, ${nums[left]} and ${nums[right]}, already in order.`,
-          vars: { left, right },
-          visuals: view({ left, right }),
-        });
-      }
+  function mergeSort(l: number, rr: number) {
+    calls.push(`mergeSort(${l}, ${rr})`);
+    if (l >= rr) {
+      r.step({
+        at: 'if (l >= r) return;',
+        explain: `A single element (${nums[l]}) is already sorted. This is where the recursion stops.`,
+        vars: { l, r: rr },
+        visuals: view({ l, r: rr }),
+      });
       calls.pop();
       return;
     }
-
-    const j = partition(left, right);
-    quickSort(left, j - 1);
-    quickSort(j + 1, right);
+    const m = Math.floor((l + rr) / 2);
+    r.step({
+      at: 'int m = (l + r) / 2;',
+      explain: `Split [${l}..${rr}] at m = ${m}. Sort each half on its own first; two sorted halves can then be merged in one linear pass.`,
+      vars: { l, r: rr, m },
+      visuals: view({ l, m, r: rr }),
+    });
+    mergeSort(l, m);
+    mergeSort(m + 1, rr);
+    merge(l, m, rr);
     calls.pop();
   }
 
   r.step({
-    at: 'quickSort(nums, 0, nums.length - 1);',
-    explain:
-      'Quicksort in place: partition around a pivot, then sort each side independently. Ranges of size ≤ 2 are finished directly, since partition needs at least three elements for its median-of-three.',
+    at: 'mergeSort(nums, 0, nums.length - 1);',
+    explain: 'Merge sort: keep halving until every piece has one element, then merge the pieces back together in sorted order. It is O(n log n) even in the worst case.',
     visuals: view(),
   });
 
-  quickSort(0, nums.length - 1);
+  mergeSort(0, nums.length - 1);
 
   r.step({
     at: 'return nums;',
-    explain:
-      'Every element was either placed as a pivot or finished in a tiny range, so the array is sorted: O(n log n) on average, O(log n) extra space for the recursion.',
+    explain: 'The last merge combined the two sorted halves of the whole array. O(n log n) time, O(n) extra space for temp.',
     visuals: [arr(nums, { title: 'nums', states: nums.map(() => 'success') })],
     tone: 'success',
     result: `return ${list(nums)}`,
@@ -664,7 +630,7 @@ export const miscTracers: Record<string, Tracer> = {
     examples: [
       { label: 'nums = [5,2,3,1]', input: 'nums = [5, 2, 3, 1]', run: (r) => sortArray(r, [5, 2, 3, 1]) },
       { label: 'duplicates', input: 'nums = [5, 1, 1, 2, 0, 0]', run: (r) => sortArray(r, [5, 1, 1, 2, 0, 0]) },
-      { label: 'two levels of recursion', input: 'nums = [3, 8, 1, 9, 4, 7, 2, 6]', run: (r) => sortArray(r, [3, 8, 1, 9, 4, 7, 2, 6]) },
+      { label: 'eight elements', input: 'nums = [3, 8, 1, 9, 4, 7, 2, 6]', run: (r) => sortArray(r, [3, 8, 1, 9, 4, 7, 2, 6]) },
     ],
   },
   'medium/various/FindTheDuplicateNumber': {
