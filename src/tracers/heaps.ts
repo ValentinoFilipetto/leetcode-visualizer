@@ -1,6 +1,6 @@
 import type { Recorder } from '../trace/recorder';
 import type { CellState, Tracer, Visual } from '../types';
-import { arr, chars, chips, heap, intervalsViz, javaHashMapOrder, javaStringHash, list, mapOf } from './helpers';
+import { arr, chars, chips, grid, heap, intervalsViz, javaHashMapOrder, javaStringHash, list, mapOf } from './helpers';
 
 /**
  * A textbook binary heap, so the array layout shown in the visuals matches what
@@ -767,6 +767,110 @@ function minMeetingRooms(r: Recorder, input: number[][]) {
   });
 }
 
+/* ── Find K Pairs with Smallest Sums ──────────────────────────────────────── */
+
+function kSmallestPairs(r: Recorder, nums1: number[], nums2: number[], k: number) {
+  const n = nums1.length;
+  const m = nums2.length;
+  // [nums1[i] + nums2[j], i, j]
+  const h = new BinaryHeap<[number, number, number]>((a, b) => a[0] - b[0]);
+  const res: string[] = [];
+  const visited = new Set<string>();
+  const popped = new Set<string>();
+  const key = (i: number, j: number) => `${i},${j}`;
+  const pairStr = (i: number, j: number) => `(${i},${j})`;
+
+  const view = (o: { cur?: [number, number]; touched?: [number, number]; touchedState?: CellState; topState?: CellState } = {}): Visual[] => [
+    grid(
+      nums1.map((a) => nums2.map((b) => a + b)),
+      {
+        title: 'nums1[i] + nums2[j]  (every candidate pair)',
+        rowLabels: nums1.map((a, i) => `i=${i} · ${a}`),
+        colLabels: nums2.map((b, j) => `j=${j} · ${b}`),
+        states: nums1.map((_, i) =>
+          nums2.map((_, j) => {
+            if (o.touched && o.touched[0] === i && o.touched[1] === j) return o.touchedState;
+            if (o.cur && o.cur[0] === i && o.cur[1] === j) return 'active';
+            if (popped.has(key(i, j))) return 'success';
+            if (visited.has(key(i, j))) return 'window';
+            return undefined;
+          }),
+        ),
+      },
+    ),
+    heap('minHeap  (sum, i, j) — smallest frontier pair on top', h.items.map(([s, i, j]) => `${s} ${pairStr(i, j)}`), 'min', {
+      states: h.items.map((_, x) => (x === 0 ? o.topState : undefined)),
+    }),
+    chips('res', res.length ? res : ['(empty)']),
+  ];
+
+  h.offer([nums1[0] + nums2[0], 0, 0]);
+  visited.add(key(0, 0));
+  r.step({
+    at: ['minHeap.offer(new int[]{ nums1[0] + nums2[0], 0, 0 });', 'visited.add(new Pair<>(0, 0));'],
+    explain: `Both arrays are sorted, so nums1[0] + nums2[0] = ${nums1[0] + nums2[0]} is certainly the smallest pair. Every other pair is reachable from it by stepping down (i + 1) or right (j + 1), so the heap only ever needs to hold the frontier.`,
+    vars: { n, m, k },
+    visuals: view({ topState: 'active' }),
+  });
+
+  while (res.length < k && h.size > 0) {
+    const [sum, i, j] = h.poll();
+    popped.add(key(i, j));
+    res.push(`[${nums1[i]}, ${nums2[j]}]`);
+    r.step({
+      at: ['int[] top = minHeap.poll();', 'res.add(List.of(nums1[i], nums2[j]));'],
+      explain: `The heap's top, sum ${sum} at ${pairStr(i, j)}, is smaller than anything still unexplored — every unseen pair sits below or to the right of something in the heap, and so is at least as large. That makes [${nums1[i]}, ${nums2[j]}] the ${ordinal(res.length)} smallest pair.`,
+      vars: { i, j, sum, 'res.size()': res.length },
+      visuals: view({ cur: [i, j] }),
+      tone: 'success',
+    });
+
+    const tryPush = (ni: number, nj: number, occ: 1 | 2) => {
+      const inBounds = occ === 1 ? ni < n : nj < m;
+      if (!inBounds) return;
+      const s = nums1[ni] + nums2[nj];
+      const cond = occ === 1 ? 'if (i + 1 < n && !visited.contains(new Pair<>(i + 1, j))) {' : 'if (j + 1 < m && !visited.contains(new Pair<>(i, j + 1))) {';
+      const dir = occ === 1 ? 'below' : 'to the right';
+      if (visited.has(key(ni, nj))) {
+        r.step({
+          at: cond,
+          explain: `${pairStr(ni, nj)}, ${dir} of ${pairStr(i, j)}, was already reached from another neighbour. Pushing it again would put the same pair into res twice — that is what visited prevents.`,
+          vars: { i, j, skipped: pairStr(ni, nj) },
+          visuals: view({ cur: [i, j], touched: [ni, nj], touchedState: 'muted' }),
+          tone: 'warn',
+        });
+        return;
+      }
+      h.offer([s, ni, nj]);
+      visited.add(key(ni, nj));
+      r.step({
+        at:
+          occ === 1
+            ? [cond, 'minHeap.offer(new int[] { nums1[i + 1] + nums2[j], i + 1, j });', 'visited.add(new Pair<>(i + 1, j));']
+            : [cond, 'minHeap.offer(new int[] { nums1[i] + nums2[j + 1], i, j + 1 });', 'visited.add(new Pair<>(i, j + 1));'],
+        explain: `${pairStr(ni, nj)}, ${dir} of ${pairStr(i, j)}, is a new candidate: ${nums1[ni]} + ${nums2[nj]} = ${s}. Add it to the frontier.`,
+        vars: { i, j, pushed: `${s} ${pairStr(ni, nj)}` },
+        visuals: view({ cur: [i, j], touched: [ni, nj], touchedState: 'compare' }),
+      });
+    };
+
+    tryPush(i + 1, j, 1);
+    tryPush(i, j + 1, 2);
+  }
+
+  r.step({
+    at: 'return res;',
+    explain:
+      res.length === k
+        ? `res holds ${k} pairs, so the loop stops — the rest of the grid never had to be looked at.`
+        : `The heap ran dry after only ${res.length} pair(s): there are just ${n * m} pairs in total, fewer than k = ${k}.`,
+    vars: { 'res.size()': res.length },
+    visuals: view(),
+    tone: 'success',
+    result: `return [${res.join(', ')}]`,
+  });
+}
+
 /* ── Longest Happy String ─────────────────────────────────────────────────── */
 
 function longestHappyString(r: Recorder, a: number, b: number, c: number) {
@@ -1453,6 +1557,13 @@ export const heapTracers: Record<string, Tracer> = {
       { label: 'one long meeting', input: 'intervals = [(0,30), (5,10), (15,20)]', run: (r) => minMeetingRooms(r, [[0, 30], [5, 10], [15, 20]]) },
       { label: 'no overlap', input: 'intervals = [(7,10), (2,4)]', run: (r) => minMeetingRooms(r, [[7, 10], [2, 4]]) },
       { label: 'back-to-back reuse', input: 'intervals = [(1,5), (2,6), (3,7), (5,8), (6,9)]', run: (r) => minMeetingRooms(r, [[1, 5], [2, 6], [3, 7], [5, 8], [6, 9]]) },
+    ],
+  },
+  'medium/heaps/FindKPairsWithSmallestSums': {
+    examples: [
+      { label: 'nums1 = [1,7,11], nums2 = [2,4,6], k = 3', input: 'nums1 = [1, 7, 11], nums2 = [2, 4, 6], k = 3', run: (r) => kSmallestPairs(r, [1, 7, 11], [2, 4, 6], 3) },
+      { label: 'duplicates avoided', input: 'nums1 = [1, 2, 4], nums2 = [1, 3, 5], k = 5', run: (r) => kSmallestPairs(r, [1, 2, 4], [1, 3, 5], 5) },
+      { label: 'k larger than all pairs', input: 'nums1 = [1, 2], nums2 = [3], k = 3', run: (r) => kSmallestPairs(r, [1, 2], [3], 3) },
     ],
   },
   'medium/heaps/LongestHappyString': {

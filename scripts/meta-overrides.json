@@ -592,6 +592,11 @@
     "slug": "meeting-rooms-ii",
     "number": 253
   },
+  "medium/heaps/FindKPairsWithSmallestSums": {
+    "title": "Find K Pairs with Smallest Sums",
+    "slug": "find-k-pairs-with-smallest-sums",
+    "number": 373
+  },
   "medium/heaps/LongestHappyString": {
     "title": "Longest Happy String",
     "slug": "longest-happy-string",

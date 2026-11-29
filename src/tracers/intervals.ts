@@ -144,52 +144,53 @@ function insertInterval(r: Recorder, intervals: Iv[], newIntervalInput: Iv) {
 
 function mergeIntervals(r: Recorder, input: Iv[]) {
   const intervals = input.map((iv) => [...iv] as Iv).sort((a, b) => a[0] - b[0]);
-  let merged: Iv = intervals[0];
-  const res: Iv[] = [];
+  const res: Iv[] = [[...intervals[0]] as Iv];
+  const last = () => res[res.length - 1];
+  const snap = () => res.map((iv) => [...iv] as Iv);
 
   const view = (i: number, state: CellState): Visual[] => [
-    rows(intervals, (k) => (k === i + 1 ? state : undefined), 'intervals (sorted by start)', [
-      { start: merged[0], end: merged[1], label: `merged ${fmt(merged)}`, state: 'active' },
-    ]),
-    rows(res, () => 'success', 'res'),
+    rows(intervals, (k) => (k === i + 1 ? state : k <= i ? 'done' : undefined), 'intervals (sorted by start)'),
+    rows(snap(), (k) => (k === res.length - 1 ? 'active' : 'success'), 'res  (last one is still growing)'),
   ];
 
   r.step({
-    at: ['Arrays.sort(intervals, (a, b) -> a[0] - b[0]);', 'int[] mergedInterval = intervals[0];'],
-    explain: `Sorting by start (${intervals.map(fmt).join(', ')}) means an interval can only ever overlap the one currently being built.`,
+    at: ['Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));', 'res.add(intervals[0]);'],
+    explain: `Sorting by start (${intervals.map(fmt).join(', ')}) means a new interval can only ever overlap the last one in res.`,
+    vars: { 'res.getLast()': fmt(last()) },
     visuals: view(-1, 'idle'),
   });
 
   for (let i = 0; i < intervals.length - 1; i++) {
     const next = intervals[i + 1];
-    if (merged[1] < next[0]) {
-      res.push(merged);
+    const prev = [...last()] as Iv;
+    if (prev[1] < next[0]) {
+      res.push([...next] as Iv);
       r.step({
-        at: ['if (mergedInterval[1] < intervals[i + 1][0]) {', 'res.add(mergedInterval);@1', 'mergedInterval = intervals[i + 1];'],
-        explain: `${fmt(merged)} ends at ${merged[1]}, before ${fmt(next)} starts at ${next[0]} — nothing can extend it any more, so flush it and start a new one.`,
-        vars: { i, flushed: fmt(merged), next: fmt(next) },
+        at: ['if (res.getLast()[1] < intervals[i + 1][0]) {', 'res.add(intervals[i + 1]);'],
+        explain: `${fmt(prev)} ends at ${prev[1]}, before ${fmt(next)} starts at ${next[0]} — nothing later can reach back to it, so ${fmt(next)} starts a new group.`,
+        vars: { i, 'intervals[i+1]': fmt(next), 'res.getLast()': fmt(last()) },
         visuals: view(i, 'compare'),
         tone: 'success',
       });
-      merged = next;
     } else {
-      const end = Math.max(merged[1], next[1]);
+      last()[1] = Math.max(prev[1], next[1]);
       r.step({
-        at: 'mergedInterval[1] = Math.max(mergedInterval[1], intervals[i + 1][1]);',
-        explain: `${fmt(next)} starts at ${next[0]}, inside ${fmt(merged)} — absorb it by stretching the end to ${end}.`,
-        vars: { i, merged: `[${merged[0]}, ${end}]` },
+        at: 'res.getLast()[1] = Math.max(res.getLast()[1], intervals[i + 1][1]);',
+        explain:
+          next[1] > prev[1]
+            ? `${fmt(next)} starts at ${next[0]}, inside ${fmt(prev)} — absorb it by stretching the end to ${last()[1]}.`
+            : `${fmt(next)} lies entirely inside ${fmt(prev)} — absorbing it changes nothing (max keeps ${prev[1]}).`,
+        vars: { i, 'intervals[i+1]': fmt(next), 'res.getLast()': fmt(last()) },
         visuals: view(i, 'window'),
         tone: 'warn',
       });
-      merged = [merged[0], end];
     }
   }
 
-  res.push(merged);
   r.step({
-    at: ['res.add(mergedInterval);@2', 'return res.toArray(new int[res.size()][]);'],
-    explain: 'The interval still being built at the end also belongs to the answer.',
-    visuals: [rows(res, () => 'success', 'res')],
+    at: 'return res.toArray(new int[0][]);',
+    explain: 'Every group was closed off as soon as a gap appeared, so res already holds the merged intervals.',
+    visuals: [rows(snap(), () => 'success', 'res')],
     tone: 'success',
     result: `return [${res.map(fmt).join(', ')}]`,
   });
@@ -202,6 +203,7 @@ function eraseOverlapIntervals(r: Recorder, input: Iv[]) {
   let lastEnd = intervals[0][1];
   let res = 0;
   const removed = new Set<number>();
+  let lastIdx = 0; // the kept interval that currently owns lastEnd
 
   const view = (i: number, state: CellState): Visual[] => [
     rows(
@@ -212,7 +214,7 @@ function eraseOverlapIntervals(r: Recorder, input: Iv[]) {
   ];
 
   r.step({
-    at: ['Arrays.sort(intervals, (a, b) -> a[0] - b[0]);', 'int lastEnd = intervals[0][1];'],
+    at: ['Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));', 'int lastEnd = intervals[0][1];', 'int numberOfRemovals = 0;'],
     explain:
       'Greedy rule: when two intervals overlap, remove the one that ends later — it blocks more of what follows, and keeping the earlier end can never be worse.',
     visuals: view(-1, 'idle'),
@@ -223,11 +225,16 @@ function eraseOverlapIntervals(r: Recorder, input: Iv[]) {
     if (next[0] < lastEnd) {
       res++;
       const keptEnd = Math.min(lastEnd, next[1]);
-      removed.add(keptEnd === next[1] ? i : i + 1);
+      if (next[1] < lastEnd) {
+        removed.add(lastIdx);
+        lastIdx = i + 1;
+      } else {
+        removed.add(i + 1);
+      }
       r.step({
-        at: ['if (intervals[i + 1][0] < lastEnd) {', 'res++;', 'lastEnd = Math.min(lastEnd, intervals[i + 1][1]);'],
-        explain: `${fmt(next)} starts at ${next[0]}, before lastEnd = ${lastEnd} — they overlap. Remove one of them (${res} so far) and keep the earlier end, ${keptEnd}.`,
-        vars: { i, 'intervals[i+1]': fmt(next), lastEnd: keptEnd, res },
+        at: ['if (lastEnd > intervals[i + 1][0]) {', 'numberOfRemovals++;', 'lastEnd = Math.min(lastEnd, intervals[i + 1][1]);'],
+        explain: `lastEnd = ${lastEnd} is past the start of ${fmt(next)} (${next[0]}) — they overlap. Remove one of them (${res} so far) and keep the earlier end, ${keptEnd}.`,
+        vars: { i, 'intervals[i+1]': fmt(next), lastEnd: keptEnd, numberOfRemovals: res },
         visuals: [
           rows(
             intervals,
@@ -240,19 +247,20 @@ function eraseOverlapIntervals(r: Recorder, input: Iv[]) {
       lastEnd = keptEnd;
     } else {
       lastEnd = Math.max(lastEnd, next[1]);
+      lastIdx = i + 1;
       r.step({
         at: ['} else {', 'lastEnd = Math.max(lastEnd, intervals[i + 1][1]);'],
         explain: `${fmt(next)} starts at ${next[0]}, at or after lastEnd — no overlap, so keep it and move lastEnd to ${lastEnd}.`,
-        vars: { i, lastEnd, res },
+        vars: { i, lastEnd, numberOfRemovals: res },
         visuals: view(i, 'success'),
       });
     }
   }
 
   r.step({
-    at: 'return res;',
+    at: 'return numberOfRemovals;',
     explain: `Removing ${res} interval(s) leaves a non-overlapping set.`,
-    vars: { res },
+    vars: { numberOfRemovals: res },
     visuals: view(intervals.length, 'idle'),
     tone: 'success',
     result: `return ${res}`,

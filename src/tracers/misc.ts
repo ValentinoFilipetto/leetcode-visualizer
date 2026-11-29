@@ -66,7 +66,7 @@ function isHappy(r: Recorder, start: number) {
 /* ── Longest Common Prefix ────────────────────────────────────────────────── */
 
 function longestCommonPrefix(r: Recorder, strs: string[]) {
-  let index = 0;
+  let res = '';
 
   const view = (i: number, badRow: number, state: CellState): Visual[] =>
     strs.map((s, row) =>
@@ -77,52 +77,50 @@ function longestCommonPrefix(r: Recorder, strs: string[]) {
     );
 
   r.step({
-    at: 'int index = 0;',
+    at: 'StringBuilder res = new StringBuilder();',
     explain: 'Vertical scanning: compare the character at the same position across every string, and stop at the first disagreement.',
+    vars: { res: '""' },
     visuals: view(0, -1, 'active'),
   });
 
-  for (;;) {
-    if (index >= strs[0].length) {
-      r.step({
-        at: 'if (index >= strs[0].length()) return strs[0].substring(0, index);',
-        explain: `The first string ran out, so it is itself the common prefix: "${strs[0]}".`,
-        vars: { index },
-        visuals: view(index, -1, 'success'),
-        tone: 'success',
-        result: `return "${strs[0].slice(0, index)}"`,
-      });
-      return;
-    }
-
-    const curr = strs[0][index];
-    for (let row = 0; row < strs.length; row++) {
-      const s = strs[row];
-      if (index >= s.length || s[index] !== curr) {
+  for (let i = 0; i < strs[0].length; i++) {
+    const c = strs[0][i];
+    for (let j = 1; j < strs.length; j++) {
+      const curr = strs[j];
+      if (i >= curr.length || curr[i] !== c) {
         r.step({
-          at: ['if (index >= s.length() || s.charAt(index) != curr) {', 'return strs[0].substring(0, index);@2'],
+          at: 'if (i >= curr.length() || curr.charAt(i) != c) return res.toString();',
           explain:
-            index >= s.length
-              ? `"${s}" is only ${s.length} characters long, so the prefix cannot grow past ${index}.`
-              : `"${s}" has '${s[index]}' at position ${index}, not '${curr}' — the prefix stops here.`,
-          vars: { index, curr, mismatch: s },
-          visuals: view(index, row, 'compare'),
+            i >= curr.length
+              ? `"${curr}" is only ${curr.length} characters long, so the prefix cannot grow past ${i}.`
+              : `"${curr}" has '${curr[i]}' at position ${i}, not '${c}' — the prefix stops here.`,
+          vars: { i, c, j, curr: `"${curr}"`, res: `"${res}"` },
+          visuals: view(i, j, 'compare'),
           tone: 'warn',
-          result: `return "${strs[0].slice(0, index)}"`,
+          result: `return "${res}"`,
         });
         return;
       }
     }
 
+    res += c;
     r.step({
-      at: 'index++;',
-      explain: `Every string has '${curr}' at position ${index} — the prefix is now "${strs[0].slice(0, index + 1)}".`,
-      vars: { index, curr },
-      visuals: view(index, -1, 'success'),
+      at: ['char c = strs[0].charAt(i);', 'res.append(c);'],
+      explain: `Every string has '${c}' at position ${i} — the prefix is now "${res}".`,
+      vars: { i, c, res: `"${res}"` },
+      visuals: view(i, -1, 'success'),
       tone: 'success',
     });
-    index++;
   }
+
+  r.step({
+    at: 'return res.toString();@2',
+    explain: `strs[0] ran out without a mismatch, so it is itself the common prefix: "${res}".`,
+    vars: { res: `"${res}"` },
+    visuals: view(strs[0].length, -1, 'success'),
+    tone: 'success',
+    result: `return "${res}"`,
+  });
 }
 
 /* ── Majority Element (Boyer-Moore) ───────────────────────────────────────── */
