@@ -1607,6 +1607,21 @@
       "code": "package leetcode.solutions.medium.sorting;\n\nimport java.util.Arrays;\n\n/**\n * Pattern: Sorting\n * Time complexity: O(n log n)\n * Space complexity: O(log n) - due to sorting stack\n * */\n\npublic class HIndex {\n    public int hIndex(int[] citations) {\n        // 1. Sort the citations (e.g., [3, 0, 6, 1, 5] -> [0, 1, 3, 5, 6])\n        Arrays.sort(citations);\n        int n = citations.length;\n\n        // 2. Iterate to find the point where citations >= remaining papers\n        for (int i = 0; i < n; i++) {\n            int hCandidate = n - i; // Number of papers with at least citations[i] citations\n            if (citations[i] >= hCandidate) {\n                return hCandidate;\n            }\n        }\n\n        return 0;\n    }\n}"
     },
     {
+      "id": "medium/sorting/SortArray",
+      "className": "SortArray",
+      "title": "Sort an Array",
+      "difficulty": "medium",
+      "category": "sorting",
+      "categoryLabel": "Sorting",
+      "pattern": "Sorting",
+      "time": "",
+      "space": "",
+      "leetcodeSlug": "sort-an-array",
+      "leetcodeNumber": 912,
+      "sourcePath": "src/main/java/leetcode/solutions/medium/sorting/SortArray.java",
+      "code": "package leetcode.solutions.medium.sorting;\n\npublic class SortArray {\n    private int partition(int[] nums, int left, int right) {\n        int mid = (left + right) >> 1;\n        swap(nums, mid, left + 1);\n\n        if (nums[left] > nums[right])\n            swap(nums, left, right);\n        if (nums[left + 1] > nums[right])\n            swap(nums, left + 1, right);\n        if (nums[left] > nums[left + 1])\n            swap(nums, left, left + 1);\n\n        int pivot = nums[left + 1];\n        int i = left + 1;\n        int j = right;\n\n        while (true) {\n            while (nums[++i] < pivot);\n            while (nums[--j] > pivot);\n            if (i > j) break;\n            swap(nums, i, j);\n        }\n\n        nums[left + 1] = nums[j];\n        nums[j] = pivot;\n        return j;\n    }\n\n    private void swap(int[] nums, int i, int j) {\n        int temp = nums[i];\n        nums[i] = nums[j];\n        nums[j] = temp;\n    }\n\n    private void quickSort(int[] nums, int left, int right) {\n        if (right <= left + 1) {\n            if (right == left + 1 && nums[right] < nums[left])\n                swap(nums, left, right);\n            return;\n        }\n\n        int j = partition(nums, left, right);\n        quickSort(nums, left, j - 1);\n        quickSort(nums, j + 1, right);\n    }\n\n    public int[] sortArray(int[] nums) {\n        quickSort(nums, 0, nums.length - 1);\n        return nums;\n    }\n}"
+    },
+    {
       "id": "medium/sorting/SortColors",
       "className": "SortColors",
       "title": "Sort Colors",

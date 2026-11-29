@@ -462,6 +462,11 @@
     "slug": "sort-colors",
     "number": 75
   },
+  "medium/sorting/SortArray": {
+    "title": "Sort an Array",
+    "slug": "sort-an-array",
+    "number": 912
+  },
   "medium/stack/CarFleet": {
     "title": "Car Fleet",
     "slug": "car-fleet",

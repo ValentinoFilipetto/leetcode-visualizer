@@ -1,6 +1,6 @@
 import type { Recorder } from '../trace/recorder';
-import type { CellState, Tracer, Visual } from '../types';
-import { arr, chars, list, setOf } from './helpers';
+import type { CellState, Pointer, Tracer, Visual } from '../types';
+import { arr, chars, frames, list, setOf } from './helpers';
 
 /* ── Happy Number ─────────────────────────────────────────────────────────── */
 
@@ -331,6 +331,177 @@ function sortColors(r: Recorder, input: number[]) {
   });
 }
 
+/* ── Sort an Array (median-of-three quicksort) ────────────────────────────── */
+
+function sortArray(r: Recorder, input: number[]) {
+  const nums = input.slice();
+  const placed = new Set<number>();
+  const calls: string[] = [];
+
+  const swap = (a: number, b: number) => {
+    [nums[a], nums[b]] = [nums[b], nums[a]];
+  };
+
+  type V = { left?: number; right?: number; ptrs?: Pointer[]; hot?: number[]; hotState?: CellState };
+  const view = (o: V = {}): Visual[] => [
+    arr(nums, {
+      title: 'nums',
+      window:
+        o.left !== undefined && o.right !== undefined && o.left <= o.right
+          ? { from: o.left, to: o.right, label: `[${o.left}..${o.right}]` }
+          : undefined,
+      states: nums.map((_, k) => {
+        if (o.hot?.includes(k)) return o.hotState ?? 'compare';
+        if (placed.has(k)) return 'done';
+        if (o.left !== undefined && o.right !== undefined && (k < o.left || k > o.right)) return 'muted';
+        return undefined;
+      }),
+      pointers: o.ptrs,
+    }),
+    frames('call stack', calls.slice().reverse()),
+  ];
+
+  function partition(left: number, right: number): number {
+    const mid = (left + right) >> 1;
+    swap(mid, left + 1);
+    r.step({
+      at: ['int mid = (left + right) >> 1;', 'swap(nums, mid, left + 1);'],
+      explain: `Move the middle element (index ${mid}) next to the left end. The pivot will be the median of nums[left], nums[left + 1] and nums[right], so already-sorted input still splits evenly instead of degrading to O(n²).`,
+      vars: { left, right, mid },
+      visuals: view({ left, right, hot: [mid, left + 1], hotState: 'active' }),
+    });
+
+    const order3 = (cond: string, sw: string, a: number, b: number) => {
+      if (nums[a] > nums[b]) {
+        const [x, y] = [nums[a], nums[b]];
+        swap(a, b);
+        r.step({
+          at: [cond, sw],
+          explain: `${x} > ${y}, so swap them. Three compare-and-swaps leave nums[left] ≤ nums[left + 1] ≤ nums[right].`,
+          vars: { left, right },
+          visuals: view({ left, right, hot: [a, b], hotState: 'compare' }),
+        });
+      }
+    };
+    order3('if (nums[left] > nums[right])', 'swap(nums, left, right);@1', left, right);
+    order3('if (nums[left + 1] > nums[right])', 'swap(nums, left + 1, right);', left + 1, right);
+    order3('if (nums[left] > nums[left + 1])', 'swap(nums, left, left + 1);', left, left + 1);
+
+    const pivot = nums[left + 1];
+    let i = left + 1;
+    let j = right;
+    r.step({
+      at: ['int pivot = nums[left + 1];', 'int i = left + 1;', 'int j = right;'],
+      explain: `pivot = ${pivot}, the median of the three. As a bonus, nums[left] ≤ pivot ≤ nums[right] act as sentinels: the scans below can never run off either end, so they need no bounds checks.`,
+      vars: { pivot, i, j },
+      visuals: view({
+        left,
+        right,
+        hot: [left + 1],
+        hotState: 'active',
+        ptrs: [
+          { name: 'i', index: i, tone: 1 },
+          { name: 'j', index: j, tone: 2 },
+        ],
+      }),
+    });
+
+    for (;;) {
+      while (nums[++i] < pivot);
+      while (nums[--j] > pivot);
+      const ptrs: Pointer[] = [
+        { name: 'i', index: i, tone: 1 },
+        { name: 'j', index: j, tone: 2 },
+      ];
+      if (i > j) {
+        r.step({
+          at: ['while (nums[++i] < pivot);', 'while (nums[--j] > pivot);', 'if (i > j) break;'],
+          explain: `i stopped at ${i} and j at ${j}: the pointers have crossed, so everything left of i is ≤ ${pivot} and everything right of j is ≥ ${pivot}. Partitioning is done.`,
+          vars: { pivot, i, j },
+          visuals: view({ left, right, ptrs }),
+        });
+        break;
+      }
+      const [a, b] = [nums[i], nums[j]];
+      swap(i, j);
+      r.step({
+        at: ['while (nums[++i] < pivot);', 'while (nums[--j] > pivot);', 'swap(nums, i, j);'],
+        explain: `i stops at ${a} (not < ${pivot}) and j stops at ${b} (not > ${pivot}), so each is on the wrong side: swap them. Stopping on values equal to the pivot keeps duplicates spread across both halves.`,
+        vars: { pivot, i, j },
+        visuals: view({ left, right, ptrs, hot: [i, j], hotState: 'compare' }),
+      });
+    }
+
+    nums[left + 1] = nums[j];
+    nums[j] = pivot;
+    placed.add(j);
+    r.step({
+      at: ['nums[left + 1] = nums[j];', 'nums[j] = pivot;', 'return j;'],
+      explain: `Drop the pivot into slot ${j}, where j stopped. Everything to its left is ≤ ${pivot} and everything to its right is ≥ ${pivot}, so ${pivot} is in its final place.`,
+      vars: { pivot, j },
+      visuals: view({ left, right, hot: [j], hotState: 'success' }),
+      tone: 'success',
+    });
+    return j;
+  }
+
+  function quickSort(left: number, right: number) {
+    calls.push(`quickSort(${left}, ${right})`);
+    if (right <= left + 1) {
+      if (right === left + 1 && nums[right] < nums[left]) {
+        const [a, b] = [nums[left], nums[right]];
+        swap(left, right);
+        placed.add(left).add(right);
+        r.step({
+          at: ['if (right <= left + 1) {', 'if (right == left + 1 && nums[right] < nums[left])', 'swap(nums, left, right);@2'],
+          explain: `Only two elements, ${a} and ${b}, in the wrong order: one swap sorts them, no partition needed.`,
+          vars: { left, right },
+          visuals: view({ left, right, hot: [left, right], hotState: 'success' }),
+          tone: 'success',
+        });
+      } else {
+        for (let k = left; k <= right; k++) placed.add(k);
+        r.step({
+          at: ['if (right <= left + 1) {', 'return;'],
+          explain:
+            right < left
+              ? `Empty range [${left}..${right}]: nothing to sort.`
+              : right === left
+                ? `A single element (${nums[left]}) is already sorted.`
+                : `Two elements, ${nums[left]} and ${nums[right]}, already in order.`,
+          vars: { left, right },
+          visuals: view({ left, right }),
+        });
+      }
+      calls.pop();
+      return;
+    }
+
+    const j = partition(left, right);
+    quickSort(left, j - 1);
+    quickSort(j + 1, right);
+    calls.pop();
+  }
+
+  r.step({
+    at: 'quickSort(nums, 0, nums.length - 1);',
+    explain:
+      'Quicksort in place: partition around a pivot, then sort each side independently. Ranges of size ≤ 2 are finished directly, since partition needs at least three elements for its median-of-three.',
+    visuals: view(),
+  });
+
+  quickSort(0, nums.length - 1);
+
+  r.step({
+    at: 'return nums;',
+    explain:
+      'Every element was either placed as a pivot or finished in a tiny range, so the array is sorted: O(n log n) on average, O(log n) extra space for the recursion.',
+    visuals: [arr(nums, { title: 'nums', states: nums.map(() => 'success') })],
+    tone: 'success',
+    result: `return ${list(nums)}`,
+  });
+}
+
 /* ── Find the Duplicate Number ────────────────────────────────────────────── */
 
 function findDuplicate(r: Recorder, input: number[]) {
@@ -487,6 +658,13 @@ export const miscTracers: Record<string, Tracer> = {
     examples: [
       { label: 'nums = [2,0,2,1,1,0]', input: 'nums = [2, 0, 2, 1, 1, 0]', run: (r) => sortColors(r, [2, 0, 2, 1, 1, 0]) },
       { label: 'nums = [2,0,1]', input: 'nums = [2, 0, 1]', run: (r) => sortColors(r, [2, 0, 1]) },
+    ],
+  },
+  'medium/sorting/SortArray': {
+    examples: [
+      { label: 'nums = [5,2,3,1]', input: 'nums = [5, 2, 3, 1]', run: (r) => sortArray(r, [5, 2, 3, 1]) },
+      { label: 'duplicates', input: 'nums = [5, 1, 1, 2, 0, 0]', run: (r) => sortArray(r, [5, 1, 1, 2, 0, 0]) },
+      { label: 'two levels of recursion', input: 'nums = [3, 8, 1, 9, 4, 7, 2, 6]', run: (r) => sortArray(r, [3, 8, 1, 9, 4, 7, 2, 6]) },
     ],
   },
   'medium/various/FindTheDuplicateNumber': {
