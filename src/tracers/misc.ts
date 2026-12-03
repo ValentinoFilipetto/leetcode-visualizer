@@ -126,53 +126,67 @@ function longestCommonPrefix(r: Recorder, strs: string[]) {
 /* ── Majority Element (Boyer-Moore) ───────────────────────────────────────── */
 
 function majorityElement(r: Recorder, nums: number[]) {
-  let res = 0;
   let count = 0;
+  let cur = nums[0];
 
   const view = (i: number, state: CellState): Visual[] => [
     arr(nums, {
       title: 'nums',
-      states: nums.map((_, k) => (k === i ? state : k < i ? (nums[k] === res ? 'success' : 'muted') : undefined)),
+      states: nums.map((_, k) => (k === i ? state : k < i ? (nums[k] === cur ? 'success' : 'muted') : undefined)),
       pointers: [{ name: 'num', index: i }],
-      note: `candidate = ${res}, count = ${count}`,
+      note: `currentMajorityElement = ${cur}, count = ${count}`,
     }),
   ];
 
   r.step({
-    at: 'int res = 0, count = 0;',
+    at: ['int count = 0;', 'int currentMajorityElement = nums[0];'],
     explain:
-      'Boyer-Moore voting: hold one candidate and a counter. Matching values vote for it, different ones vote against — the true majority survives every cancellation.',
-    visuals: [arr(nums, { title: 'nums' })],
+      'Boyer-Moore voting: hold one candidate and a counter. Equal values vote for it and different ones vote against it. A value that fills more than half the array cannot be outvoted by everything else combined.',
+    vars: { currentMajorityElement: cur, count },
+    visuals: [arr(nums, { title: 'nums', note: `currentMajorityElement = ${cur}, count = ${count}` })],
   });
 
   for (let i = 0; i < nums.length; i++) {
     const num = nums[i];
-    if (count === 0) {
-      res = num;
+    if (num === cur) {
+      count++;
       r.step({
-        at: ['if (count == 0) {', 'res = num;'],
-        explain: `The counter hit 0, so every earlier vote cancelled out — adopt ${num} as the new candidate.`,
-        vars: { num, res, count },
+        at: 'if (num == currentMajorityElement) count++;',
+        explain: `${num} matches the candidate, so it is one more vote in favour: count rises to ${count}.`,
+        vars: { num, currentMajorityElement: cur, count },
+        visuals: view(i, 'success'),
+      });
+      continue;
+    }
+    count--;
+    if (count === 0) {
+      const old = cur;
+      cur = num;
+      count++;
+      r.step({
+        at: ['if (num != currentMajorityElement) count--;', 'if (count == 0) {', 'currentMajorityElement = num;', 'count++;@2'],
+        explain: `${num} cancels the last vote for ${old}, bringing count to 0. Everything so far has cancelled out and nothing is ahead, so ${num} becomes the candidate with count 1.`,
+        vars: { num, currentMajorityElement: cur, count },
         visuals: view(i, 'active'),
         tone: 'warn',
       });
+    } else {
+      r.step({
+        at: 'if (num != currentMajorityElement) count--;',
+        explain: `${num} differs from the candidate ${cur}, so it cancels one of its votes: count falls to ${count}. ${cur} is still ahead.`,
+        vars: { num, currentMajorityElement: cur, count },
+        visuals: view(i, 'error'),
+      });
     }
-    count += num === res ? 1 : -1;
-    r.step({
-      at: 'count += (num == res) ? 1 : -1;',
-      explain: num === res ? `${num} matches the candidate — count rises to ${count}.` : `${num} differs from the candidate ${res} — the two cancel, count falls to ${count}.`,
-      vars: { num, res, count },
-      visuals: view(i, num === res ? 'success' : 'error'),
-    });
   }
 
   r.step({
-    at: 'return res;',
-    explain: `A value appearing more than n/2 times cannot be cancelled away, so the surviving candidate ${res} is the majority element.`,
-    vars: { res, count },
-    visuals: [arr(nums, { title: 'nums', states: nums.map((v) => (v === res ? 'success' : 'muted')) })],
+    at: 'return currentMajorityElement;',
+    explain: `A value appearing more than n/2 times cannot be cancelled away, so the surviving candidate ${cur} is the majority element.`,
+    vars: { currentMajorityElement: cur, count },
+    visuals: [arr(nums, { title: 'nums', states: nums.map((v) => (v === cur ? 'success' : 'muted')) })],
     tone: 'success',
-    result: `return ${res}`,
+    result: `return ${cur}`,
   });
 }
 
@@ -603,6 +617,7 @@ export const miscTracers: Record<string, Tracer> = {
     examples: [
       { label: 'nums = [2,2,1,1,1,2,2]', input: 'nums = [2, 2, 1, 1, 1, 2, 2]', run: (r) => majorityElement(r, [2, 2, 1, 1, 1, 2, 2]) },
       { label: 'nums = [3,3,4]', input: 'nums = [3, 3, 4]', run: (r) => majorityElement(r, [3, 3, 4]) },
+      { label: 'majority arrives late', input: 'nums = [1, 2, 2, 3, 3, 3, 3]', run: (r) => majorityElement(r, [1, 2, 2, 3, 3, 3, 3]) },
     ],
   },
   'easy/various/RangeSumQueryImmutable': {

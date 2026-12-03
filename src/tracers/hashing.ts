@@ -792,10 +792,10 @@ function designHashMap(r: Recorder, ops: MapOp[]) {
     } else if (op[0] === 'get') {
       const v = map[op[1]];
       r.step({
-        at: ['if (map[key] != -1) return map[key];', 'else return -1;'],
+        at: 'return map[key];',
         explain:
           v === -1
-            ? `get(${op[1]}) finds −1, the sentinel for "never written", so it returns −1.`
+            ? `get(${op[1]}) finds −1, the sentinel for "never written" — which is exactly what get must return for a missing key, so no special case is needed.`
             : `get(${op[1]}) reads slot ${op[1]} directly and returns ${v}.`,
         vars: { key: op[1], returned: v },
         visuals: [view(op[1], v === -1 ? 'error' : 'success')],
@@ -846,9 +846,9 @@ function designHashSet(r: Recorder, ops: SetOp[]) {
   };
 
   r.step({
-    at: 'set = new int[31251];',
+    at: 'set = new int[1_000_001 / 32 + 1];',
     explain:
-      'Keys go up to 1,000,000. Storing one bit per key inside 32-bit ints needs only 31,251 ints — 32× less memory than a boolean array.',
+      'Keys go up to 1,000,000. Packing one bit per key into 32-bit ints needs only 1,000,001 / 32 + 1 = 31,251 ints (≈125 KB), about 8× less memory than a boolean[], which spends a whole byte per key on the JVM.',
     visuals: [],
   });
 

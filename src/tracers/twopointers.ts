@@ -255,57 +255,59 @@ function mergeAlternately(r: Recorder, w1: string, w2: string) {
 
 function removeElement(r: Recorder, nums: number[], val: number) {
   const a = nums.slice();
-  let write = 0;
-  const view = (read: number, state: CellState): Visual[] => [
+  let l = 0;
+  let rr = a.length;
+  const view = (state: CellState, hot?: number): Visual[] => [
     arr(a, {
-      title: 'nums',
-      states: a.map((_, i) => (i === read ? state : i < write ? 'success' : i >= write && i < read ? 'muted' : undefined)),
+      title: `nums  (first r = ${rr} elements are still in play)`,
+      states: a.map((_, i) => (i === hot ? state : i >= rr ? 'muted' : i < l ? 'success' : undefined)),
       pointers: [
-        { name: 'write', index: write, tone: 3 },
-        ...(read >= 0 && read < a.length ? [{ name: 'read', index: read, above: false as const }] : []),
+        ...(l < a.length ? [{ name: 'l', index: l, tone: 1 as const }] : []),
+        ...(rr - 1 >= 0 ? [{ name: 'r - 1', index: rr - 1, tone: 3 as const, above: true }] : []),
       ],
     }),
   ];
 
   r.step({
-    at: 'int write = 0;',
-    explain: `Compact the array in place: everything different from ${val} is copied to the front.`,
-    vars: { val, write },
-    visuals: view(-1, 'idle'),
+    at: ['int l = 0;', 'int r = nums.length;'],
+    explain: `r is the exclusive end of the part being kept, so it starts at nums.length. Each time a ${val} is removed, r shrinks by one, so when the loop ends r is the answer.`,
+    vars: { val, l, r: rr },
+    visuals: view('idle'),
   });
 
-  for (let read = 0; read < a.length; read++) {
-    if (a[read] !== val) {
-      a[write] = a[read];
-      write++;
+  while (l < rr) {
+    if (a[l] === val) {
+      const moved = a[rr - 1];
+      a[l] = moved;
+      rr--;
       r.step({
-        at: ['nums[write] = nums[read];', 'write++;'],
-        explain: `nums[${read}] = ${a[write - 1]} ≠ ${val}, so it is kept: copy it to index ${write - 1}.`,
-        vars: { read, write, val },
-        visuals: view(read, 'active'),
+        at: ['if (nums[l] == val) {', 'nums[l] = nums[r - 1];', 'r--;'],
+        explain:
+          l === rr
+            ? `nums[${l}] = ${val} is the last element in play, so just shrink r to ${rr} and drop it.`
+            : `nums[${l}] = ${val} has to go. Overwrite it with the last element in play (${moved}) and shrink r to ${rr}. There is no swap, because nothing past r matters. l stays put, since ${moved} has not been checked yet and could also be ${val}.`,
+        vars: { l, r: rr, val },
+        visuals: view(l === rr ? 'error' : 'compare', l),
+        tone: 'warn',
       });
     } else {
       r.step({
-        at: 'if (nums[read] != val) {',
-        explain: `nums[${read}] = ${val} is the value to remove — skip it and leave write where it is.`,
-        vars: { read, write, val },
-        visuals: view(read, 'error'),
+        at: '} else l++;',
+        explain: `nums[${l}] = ${a[l]} ≠ ${val}, so it stays where it is. Move l past it.`,
+        vars: { l: l + 1, r: rr, val },
+        visuals: view('success', l),
       });
+      l++;
     }
   }
 
   r.step({
-    at: 'return write;',
-    explain: `The first ${write} elements are the kept ones; anything past that no longer matters.`,
-    vars: { write },
-    visuals: [
-      arr(a, {
-        title: 'nums',
-        states: a.map((_, i) => (i < write ? 'success' : 'muted')),
-      }),
-    ],
+    at: 'return r;',
+    explain: `l met r: every element in nums[0…${rr - 1}] has been checked and none of them is ${val}.`,
+    vars: { r: rr },
+    visuals: [arr(a, { title: 'nums', states: a.map((_, i) => (i < rr ? 'success' : 'muted')) })],
     tone: 'success',
-    result: `return ${write}  ·  nums[0…${write - 1}] = ${list(a.slice(0, write))}`,
+    result: `return ${rr}  ·  nums[0…${rr - 1}] = ${list(a.slice(0, rr))}`,
   });
 }
 
